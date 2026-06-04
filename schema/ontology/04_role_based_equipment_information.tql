@@ -117,8 +117,6 @@ define
 
 # Composition: Equipment Class has Equipment Class Properties
 # CASCADE DELETE: When deleting equipment-class, application must delete all related equipment-class-property entities
-define
-  has-equipment-class-property-id sub attribute, value string;
   attribute has-equipment-class-property-id, value string;
 
   relation has-equipment-class-property,
@@ -189,5 +187,7 @@ define
 # Association: An equipment capability test specification may produce one or more results.
   attribute produces-equipment-capability-test-result-id, value string;
 
-  relation produces-equipment-capability-test-result
+  relation produces-equipment-capability-test-result,
+    relates equipment-capability-test-specification-producer,
+    relates equipment-capability-test-result-produced,
     owns produces-equipment-capability-test-result-id @key;
