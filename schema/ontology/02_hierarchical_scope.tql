@@ -10,15 +10,15 @@ define
   # - The link `has-hierarchy-scope` models the optional relationship from other objects to a hierarchy scope instance.
   # - Example objects that may use Hierarchy Scope include Production Performance, Production Capability, Maintenance, Quality, and Inventory information.
 
-  attribute equipment-id, value string;
-  attribute equipment-element-level, value string;
+  # attribute equipment-id, value string;
+  # attribute equipment-level, value string;
 
-  entity hierarchy-scope,
-    owns equipment-id,
-    owns equipment-element-level,
-    plays has-hierarchy-scope:hierarchy-scope;
+  # entity hierarchy-scope,
+    # owns equipment-id,
+    # owns equipment-level,
+    # plays has-hierarchy-scope:hierarchy-scope;
 
-  relation has-hierarchy-scope,
-    relates scoped-object,
-    relates hierarchy-scope;
+  # relation has-hierarchy-scope,
+    # relates scoped-object,
+    # relates hierarchy-scope;
 
