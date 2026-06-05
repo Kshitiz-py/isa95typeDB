@@ -74,24 +74,24 @@ Use it first for all standard objects and sections. If we add items that are not
   - [x] Equipment Asset Mapping
 - [x] Add documentation notes for physical asset information (documenting `0..1` cardinality for asset to asset class)
 
-### 5.4 Process Segment Information
+### 5.5 Process Segment Information
 
-- [ ] Read section 5.4 and identify all process segment-related objects and attributes
-- [ ] Create DrawIO diagram for Process Segment model (Figure 8)
-- [ ] Create TypeDB ontology for:
-  - [ ] Process Segment
-  - [ ] Personnel Segment Specification
-  - [ ] Equipment Segment Specification
-  - [ ] Material Segment Specification
-  - [ ] Physical Asset Segment Specification
-  - [ ] Segment Parameter
-  - [ ] Segment Property
-- [ ] Add documentation notes for process segment information
+- [x] Read section 5.5 and identify all process segment-related objects and attributes
+- [ ] Create DrawIO diagram for Process Segment model (Figure 11)
+- [x] Create TypeDB ontology for:
+  - [x] Process Segment
+  - [x] Personnel Segment Specification
+  - [x] Equipment Segment Specification
+  - [x] Material Segment Specification
+  - [x] Physical Asset Segment Specification
+  - [x] Process Segment Parameter
+  - [x] Process Segment Dependency
+- [x] Add documentation notes for process segment information (see `prd_07_process_segment.md`)
 
-### 5.5 Operations Definition Information
+### 5.6 Operations Definition Information
 
-- [ ] Read section 5.5 and identify all operations definition-related objects and attributes
-- [ ] Create DrawIO diagram for Operations Definition model (Figure 9)
+- [ ] Read section 5.6 and identify all operations definition-related objects and attributes
+- [ ] Create DrawIO diagram for Operations Definition model (Figure 12)
 - [ ] Create TypeDB ontology for:
   - [ ] Operations Definition
   - [ ] Operations Material Bill
