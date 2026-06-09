@@ -1,221 +1,144 @@
-# Physical Asset Information Ontology (IEC 62264-2 Section 5.3)
-# This schema defines the physical asset model including asset classes, 
-# properties, specific physical assets, capability test specifications, test results,
-# and the equipment asset mapping.
-# Composition relationships (has-physical-asset-class-property, has-physical-asset-property) require
-# cascading delete enforcement at the application layer since TypeDB does not support
-# native cascading deletes. When deleting a parent entity, all child properties must be
-# deleted by the application.
-#
-# Note: Relation IDs are included as a design choice to uniquely identify relation
-# instances.
+# =========================================================================================
+# PHYSICAL ASSET INFORMATION ONTOLOGY (IEC 62264-2 Section 5.3)
+# =========================================================================================
+# DEPENDENCY WARNING: 
+# This schema module MUST be loaded AFTER:
+# 1. `00_global_vocabulary.tql` (Provides description, isa95-property, property-mapping, etc.)
+# 2. `04_role_based_equipment.tql` (Provides the `equipment` entity that we extend here)
+# =========================================================================================
 
-# -----------------------------------------------------------------------------
-# Attributes Specific to Physical Asset Information
-# -----------------------------------------------------------------------------
-# All attributes used in this schema are defined locally immediately before 
-# the entity or relation that uses them to ensure the schema is self-contained.
-
-# -----------------------------------------------------------------------------
-# Entities
-# -----------------------------------------------------------------------------
-
-# Physical Asset Class Entity (Table 19)
 define
 
-  attribute physical-asset-class-manufacturer, value string;
-  attribute physical-asset-class-id, value string;
-  attribute physical-asset-class-description, value string;
+# =========================================================================================
+# 1. DOMAIN SPECIFIC IDENTIFIERS & ATTRIBUTES
+# =========================================================================================
+# We subtype the global `identifier` to maintain polymorphic querying while keeping 
+# physical asset IDs strictly separated from role-based equipment IDs.
+  attribute physical-asset-class-id, sub identifier;
+  attribute physical-asset-id, sub identifier;
+
+# Domain-specific attributes for physical realities (RFID tags, geo-location, vendors)
+  attribute manufacturer, value string;
+  attribute physical-location, value string;
+  attribute fixed-asset-id, value string;
+  attribute vendor-id, value string;
+  
+# Temporal attributes for tracking historical mapping ledgers
+  attribute start-time, value datetime;
+  attribute end-time, value datetime;
+
+# =========================================================================================
+# 2. CONCRETE ENTITIES
+# =========================================================================================
+
+# --- A. Master Data / Blueprints ---
 
   entity physical-asset-class,
-    owns physical-asset-class-manufacturer,
     owns physical-asset-class-id @key,
-    owns physical-asset-class-description,
-    plays belongs-to-physical-asset-class:physical-asset-class-membership,
-    plays has-physical-asset-class-property:physical-asset-class-owner,
-    plays tested-by-physical-asset-capability-test-specification:physical-asset-capability-test-subject;
+    owns description,
+    owns manufacturer,
+    plays physical-asset-membership:class-membership,
+    plays physical-asset-property-composition:owner-class,
+    plays test-execution:test-subject;
 
-# Physical Asset Class Property Entity (Table 20)
-  attribute physical-asset-class-property-id, value string;
-  attribute physical-asset-class-property-description, value string;
-  attribute physical-asset-class-property-value, value string;
-  attribute physical-asset-class-property-value-unit-of-measure, value string;
+  # MAGIC OF ABSTRACTION: Inherits nested hierarchies and blueprint mapping automatically.
+  entity physical-asset-class-property, sub isa95-property,
+    owns property-id @key,
+    plays physical-asset-property-composition:owned-class-property;
 
-  entity physical-asset-class-property,
-    owns physical-asset-class-property-id @key,
-    owns physical-asset-class-property-description,
-    owns physical-asset-class-property-value,
-    owns physical-asset-class-property-value-unit-of-measure,
-    plays has-physical-asset-class-property:physical-asset-class-property-owned,
-    plays corresponds-to-physical-asset-class-property:physical-asset-class-property-definition,
-    plays has-physical-asset-class-sub-property:physical-asset-class-property-parent,
-    plays has-physical-asset-class-sub-property:physical-asset-class-property-child,
-    plays tested-by-physical-asset-capability-test-specification:physical-asset-capability-test-subject;
-
-# Physical Asset Entity (Table 17)
-  attribute physical-asset-id, value string;
-  attribute physical-asset-description, value string;
-  attribute physical-asset-physical-location, value string;
-  attribute physical-asset-fixed-asset-id, value string;
-  attribute physical-asset-vendor-id, value string;
+# --- B. Topological Reality (Physical Instances) ---
 
   entity physical-asset,
     owns physical-asset-id @key,
-    owns physical-asset-description,
-    owns physical-asset-physical-location,
-    owns physical-asset-fixed-asset-id,
-    owns physical-asset-vendor-id,
-    plays belongs-to-physical-asset-class:physical-asset-member,
-    plays has-physical-asset-property:physical-asset-owner,
-    plays made-up-of-physical-asset:physical-asset-parent,
-    plays made-up-of-physical-asset:physical-asset-child,
-    plays tested-by-physical-asset-capability-test-specification:physical-asset-capability-test-subject,
+    owns description,
+    owns physical-location,
+    owns fixed-asset-id,
+    owns vendor-id,
+    plays physical-asset-membership:asset-member,
+    plays physical-asset-property-composition:owner-asset,
+    plays physical-asset-assembly:asset-parent,
+    plays physical-asset-assembly:asset-child,
+    plays test-execution:test-subject,
     plays equipment-asset-mapping:mapped-physical-asset;
 
-# Physical Asset Property Entity (Table 18)
-  attribute physical-asset-property-id, value string;
-  attribute physical-asset-property-description, value string;
-  attribute physical-asset-property-value, value string;
-  attribute physical-asset-property-value-unit-of-measure, value string;
+  # MAGIC OF ABSTRACTION: Inherits the ability to map back to class blueprints automatically.
+  entity physical-asset-property, sub isa95-property,
+    owns property-id @key,
+    plays physical-asset-property-composition:owned-asset-property;
 
-  entity physical-asset-property,
-    owns physical-asset-property-id @key,
-    owns physical-asset-property-description,
-    owns physical-asset-property-value,
-    owns physical-asset-property-value-unit-of-measure,
-    plays has-physical-asset-property:physical-asset-property-owned,
-    plays corresponds-to-physical-asset-class-property:physical-asset-property-instance,
-    plays has-physical-asset-sub-property:physical-asset-property-parent,
-    plays has-physical-asset-sub-property:physical-asset-property-child,
-    plays tested-by-physical-asset-capability-test-specification:physical-asset-capability-test-subject;
-
-# Physical Asset Capability Test Specification Entity (Table 21)
-  attribute physical-asset-capability-test-specification-id, value string;
-  attribute physical-asset-capability-test-specification-description, value string;
-  attribute physical-asset-capability-test-specification-version, value string;
+# --- C. The Testing Models ---
 
   entity physical-asset-capability-test-specification,
-    owns physical-asset-capability-test-specification-id @key,
-    owns physical-asset-capability-test-specification-description,
-    owns physical-asset-capability-test-specification-version,
-    plays tested-by-physical-asset-capability-test-specification:physical-asset-capability-test-specification,
-    plays produces-physical-asset-capability-test-result:physical-asset-capability-test-specification-producer;
+    owns test-spec-id @key,
+    owns description,
+    owns test-version,
+    plays test-execution:test-specification,
+    plays test-result-production:specification-producer;
 
-# Physical Asset Capability Test Result Entity (Table 22)
-  attribute physical-asset-capability-test-result-id, value string;
-  attribute physical-asset-capability-test-result-description, value string;
-  attribute physical-asset-capability-test-result-date, value datetime;
-  attribute physical-asset-capability-test-result-result, value string;
-  attribute physical-asset-capability-test-result-result-unit-of-measure, value string;
-  attribute physical-asset-capability-test-result-expiration, value datetime;
-
+  # The Execution Anchor (Stripped of raw metrics to secure structural normalization)
   entity physical-asset-capability-test-result,
-    owns physical-asset-capability-test-result-id @key,
-    owns physical-asset-capability-test-result-description,
-    owns physical-asset-capability-test-result-date,
-    owns physical-asset-capability-test-result-result,
-    owns physical-asset-capability-test-result-result-unit-of-measure,
-    owns physical-asset-capability-test-result-expiration,
-    plays produces-physical-asset-capability-test-result:physical-asset-capability-test-result-produced;
+    owns test-result-id @key,
+    owns description,
+    owns test-date,           # Reusing global metric
+    owns expiration-date,     # Reusing global metric
+    plays test-result-production:result-produced,
+    plays physical-asset-test-result-property-composition:result-anchor;
 
-# -----------------------------------------------------------------------------
-# Extending the Equipment Entity from Section 5.2
-# -----------------------------------------------------------------------------
-# Equipment needs to play the 'mapped-equipment' role in the equipment-asset mapping.
+  # The Detail Node: Inherits description, value, and unit-of-measure from the base blueprint
+  entity physical-asset-capability-test-result-property, sub isa95-property,
+    owns property-id @key,
+    plays physical-asset-test-result-property-composition:owned-result-property;
+
+# =========================================================================================
+# 3. SCHEMA EXTENSION (Bridging Logic to Reality)
+# =========================================================================================
+# We dynamically extend the `equipment` entity defined in `04_role_based_equipment.tql`.
+# We give it the ability to play a role in the equipment-asset-mapping relation.
+  
   entity equipment, 
     plays equipment-asset-mapping:mapped-equipment;
 
-# -----------------------------------------------------------------------------
-# Relations
-# -----------------------------------------------------------------------------
+# =========================================================================================
+# 4. DOMAIN SPECIFIC RELATIONS
+# =========================================================================================
 
-# Composition: Physical Asset Class has Physical Asset Class Properties
-  attribute has-physical-asset-class-property-id, value string;
+# [AGGREGATION] - Associates specific physical assets with their logical class
+# CARDINALITY RULE (API Layer): IEC 62264-2 section 5.3.4 dictates a physical asset 
+# can belong to exactly ONE (0..1) class. The API must reject multi-class assignment here.
+  relation physical-asset-membership,
+    owns relation-id @key,
+    relates asset-member,
+    relates class-membership;
 
-  relation has-physical-asset-class-property,
-    relates physical-asset-class-owner,
-    relates physical-asset-class-property-owned,
-    owns has-physical-asset-class-property-id @key;
+# [COMPOSITION] - Strictly binds a property to its Asset or Class owner
+# LIFECYCLE: Application must cascade delete properties if the owner is deleted.
+  relation physical-asset-property-composition,
+    owns relation-id @key,
+    relates owner-class,
+    relates owned-class-property,
+    relates owner-asset,
+    relates owned-asset-property;
 
-# Nested physical asset class properties
-  attribute has-physical-asset-class-sub-property-id, value string;
+# [COMPOSITION] - Enforces strict transactional binding between the test anchor and its properties
+  relation physical-asset-test-result-property-composition,
+    owns relation-id @key,
+    relates result-anchor,
+    relates owned-result-property;
 
-  relation has-physical-asset-class-sub-property,
-    relates physical-asset-class-property-parent,
-    relates physical-asset-class-property-child,
-    owns has-physical-asset-class-sub-property-id @key;
+# [ASSOCIATION] - Represents hierarchical nesting of tangible assets (e.g., A motor inside a pump)
+  relation physical-asset-assembly,
+    owns relation-id @key,
+    relates asset-parent,
+    relates asset-child;
 
-# Association: Physical Asset belongs to Physical Asset Class
-# Cardinality Note: IEC 62264-2 section 5.3.4 explicitly states:
-# "Any physical asset shall be a member of one physical asset class."
-# Therefore, cardinality from Physical Asset to Physical Asset Class is 0..1 (or exactly 1).
-# Enforcement is handled at the application layer.
-  attribute belongs-to-physical-asset-class-id, value string;
-
-  relation belongs-to-physical-asset-class,
-    relates physical-asset-member,
-    relates physical-asset-class-membership,
-    owns belongs-to-physical-asset-class-id @key;
-
-# Composition: Physical Asset has Physical Asset Properties
-  attribute has-physical-asset-property-id, value string;
-
-  relation has-physical-asset-property,
-    relates physical-asset-owner,
-    relates physical-asset-property-owned,
-    owns has-physical-asset-property-id @key;
-
-# Nested physical asset properties
-  attribute has-physical-asset-sub-property-id, value string;
-
-  relation has-physical-asset-sub-property,
-    relates physical-asset-property-parent,
-    relates physical-asset-property-child,
-    owns has-physical-asset-sub-property-id @key;
-
-# Association: Physical Asset Property corresponds to Physical Asset Class Property
-  attribute corresponds-to-physical-asset-class-property-id, value string;
-
-  relation corresponds-to-physical-asset-class-property,
-    relates physical-asset-property-instance,
-    relates physical-asset-class-property-definition,
-    owns corresponds-to-physical-asset-class-property-id @key;
-
-# Association: Physical Asset may be made up of other physical assets
-  attribute made-up-of-physical-asset-id, value string;
-
-  relation made-up-of-physical-asset,
-    relates physical-asset-parent,
-    relates physical-asset-child,
-    owns made-up-of-physical-asset-id @key;
-
-# Association: A capability test specification may be associated with class, property, or asset
-  attribute tested-by-physical-asset-capability-test-specification-id, value string;
-
-  relation tested-by-physical-asset-capability-test-specification,
-    relates physical-asset-capability-test-subject,
-    relates physical-asset-capability-test-specification,
-    owns tested-by-physical-asset-capability-test-specification-id @key;
-
-# Association: A test specification produces one or more results
-  attribute produces-physical-asset-capability-test-result-id, value string;
-
-  relation produces-physical-asset-capability-test-result,
-    relates physical-asset-capability-test-specification-producer,
-    relates physical-asset-capability-test-result-produced,
-    owns produces-physical-asset-capability-test-result-id @key;
-
-# Equipment Asset Mapping (Table 23)
-# Relates a Physical Asset to a role-based Equipment over a time period.
-  attribute equipment-asset-mapping-id, value string;
-  attribute equipment-asset-mapping-description, value string;
-  attribute equipment-asset-mapping-start-time, value datetime;
-  attribute equipment-asset-mapping-end-time, value datetime;
-
+# [ASSOCIATION] - The Temporal Equipment-Asset Mapping (Table 23)
+# DESIGN DECISION: This is the critical bridge. It links a Role (Equipment) to a 
+# Tangible Item (Physical Asset). By owning start/end times, we create a historical 
+# ledger of which physical machine fulfilled which logical role on the factory floor.
   relation equipment-asset-mapping,
+    owns relation-id @key,
+    owns description,
+    owns start-time,
+    owns end-time,
     relates mapped-equipment,
-    relates mapped-physical-asset,
-    owns equipment-asset-mapping-id @key,
-    owns equipment-asset-mapping-description,
-    owns equipment-asset-mapping-start-time,
-    owns equipment-asset-mapping-end-time;
+    relates mapped-physical-asset;

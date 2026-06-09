@@ -1,667 +1,208 @@
-# Process Segment Information Ontology (DIN EN 62264-2 Section 5.5)
-#
-# -----------------------------------------------------------------------------
-# SCOPE
-# -----------------------------------------------------------------------------
-# This file implements the process segment model from Section 5.5 of the
-# DIN EN 62264-2 standard, covering:
-#   * Process Segment (Table 33) and its hierarchy
-#   * Personnel Segment Specification + Property (Tables 34, 35)
-#   * Equipment Segment Specification + Property (Tables 36, 37)
-#   * Material Segment Specification + Property (Tables 38, 39)
-#   * Physical Asset Segment Specification + Property (Tables 40, 41)
-#   * Process Segment Parameter (Table 42)
-#   * Process Segment Dependency (Table 43)
-#
-# -----------------------------------------------------------------------------
-# CROSS-FILE DEPENDENCIES (load order)
-# -----------------------------------------------------------------------------
-# This file MUST be loaded after the following files, in this order:
-#   1. 02_hierarchical_scope.tql        (defines hierarchy-scope, has-hierarchy-scope)
-#   2. 03_personnel_information.tql     (defines personnel-class, person, their properties)
-#   3. 04_role_based_equipment_information.tql  (defines equipment-class, equipment, properties)
-#   4. 05_physical_asset_information.tql (defines physical-asset-class, physical-asset, properties)
-#   5. 06_material_information.tql      (defines material-class, material-definition, material-lot, properties)
-#   6. 07_process_segment_information.tql  (THIS FILE)
-#
-# Loading this file before any of the above will fail because the schema
-# extends entities defined in those files via 'plays' declarations.
-#
-# -----------------------------------------------------------------------------
-# CASCADE-DELETE POLICY (application-layer enforcement)
-# -----------------------------------------------------------------------------
-# TypeDB does not support native cascading deletes. The application layer must
-# enforce the following policy when deleting a process-segment:
-#
-#   CASCADE TO (must be deleted by application):
-#     1. All four spec types (personnel, equipment, material, physical-asset
-#        segment specifications) via the four
-#        'has-process-segment-X-segment-specification' relations.
-#     2. Properties of those specs (recursively) via the four
-#        'has-X-segment-specification-property' and four
-#        'has-X-segment-specification-sub-property' relations.
-#     3. Process segment parameters (recursively) via
-#        'has-process-segment-parameter' and
-#        'has-process-segment-parameter-sub-parameter'.
-#     4. Process segment dependencies where this segment is source OR target
-#        (via 'has-process-segment-dependency-source' and
-#        'has-process-segment-dependency-target').
-#
-#   DO NOT CASCADE TO (preserve or reparent):
-#     1. Child process segments (via 'made-up-of-process-segment') - the
-#        standard treats child segments as independently meaningful
-#        definitions; they must be re-parented or kept as roots.
-#     2. Material segment spec assemblies (via
-#        'material-segment-spec-is-assembled-from') - assemblies are a
-#        'may be made up of' relationship, not lifecycle ownership.
-#     3. Cross-model property correspondences (the four
-#        'specifies-element-of-X-model' relations) - these are associations.
-#     4. Cross-entity specifications (the eight
-#        'specifies-X-class' / 'specifies-X-instance' relations) - associations.
-#
-# -----------------------------------------------------------------------------
-# HIERARCHY SCOPE INTEGRATION
-# -----------------------------------------------------------------------------
-# The 'hierarchy-scope' entity and 'has-hierarchy-scope' relation are defined
-# in file 02_hierarchical_scope.tql. Per Table 33, process-segment is REQUIRED
-# to reference a hierarchy-scope instance. The application layer must enforce
-# this required relationship; TypeDB does not natively enforce 'required'
-# participation in a relation.
-#
-# Other Section 5.5 entities (the four segment specifications, their properties,
-# parameters, and dependencies) do NOT have Hierarchy Scope per the standard's
-# tables, so they do NOT play the 'scoped-object' role here.
-#
-# -----------------------------------------------------------------------------
-# NAMING CONVENTIONS (per design_decisions.md Rule 6)
-# -----------------------------------------------------------------------------
-# * 'has-' prefix is STRICTLY RESERVED for composition (lifecycle ownership).
-# * 'made-up-of-' and 'is-assembled-from' are used for hierarchical/assembly
-#   relationships (no lifecycle ownership).
-# * 'specifies-' and 'specifies-element-of-' are used for cross-entity
-#   associations.
-# * All attributes are defined LOCALLY immediately before the entity or
-#   relation that uses them (per design_decisions.md).
-#
-# -----------------------------------------------------------------------------
-# FUTURE EXTENSION POINTS
-# -----------------------------------------------------------------------------
-# * When Section 6.1 (Operations Definition) is modeled, add a relation
-#   from process-segment-parameter to a future 'parameter-specification'
-#   entity in operations-definition. TypeDB cannot forward-reference
-#   undefined entities, so this is added when that file is created.
-# -----------------------------------------------------------------------------
-
-# =============================================================================
-# ENTITIES
-# =============================================================================
-# All schema statements (cross-file extensions, new entities, and new
-# relations) are defined inside a SINGLE 'define' block. TypeDB 3.0 only
-# allows one 'define' block per schema file.
-#
-# The cross-file entity extensions below are placed at the top so the
-# extension intent is documented up-front. The new entities follow, then
-# the new relations.
-
-# -----------------------------------------------------------------------------
-# Cross-File Entity Extensions
-# -----------------------------------------------------------------------------
-# Extend existing entities (defined in files 02-06) to play new roles in
-# relations defined in this file. Per TypeDB schema-extension rules, an
-# entity can be extended simply by referencing it and adding 'plays'
-# declarations.
+# =========================================================================================
+# PROCESS SEGMENT MODEL (IEC 62264-2 Section 5.5) - MASTER SCHEMA
+# =========================================================================================
+# DEPENDENCY WARNING: 
+# Assumes the following from `00_global_vocabulary.tql` already exist:
+# - Attributes: description, quantity, quantity-unit-of-measure, assembly-type, 
+#   assembly-relationship, unit-of-measure
+# - Abstract Elements: identifier @abstract, isa95-property @abstract
+# =========================================================================================
 
 define
 
-# Extend personnel-class-property and person-property (file 03) to play the
-# 'personnel-model-property-element' role in the cross-model correspondence.
-  entity personnel-class-property,
-    plays specifies-element-of-personnel-model:personnel-model-property-element;
+# =========================================================================================
+# CROSS-FILE SCHEMA EXTENSIONS (Bridging the Domains)
+# =========================================================================================
+# We extend the Master Data and Instance entities defined in files 03-06.
+# We grant them permission to play the polymorphic `specified-resource` role, 
+# allowing ANY of them to be targeted by a Process Segment Specification.
 
-  entity person-property,
-    plays specifies-element-of-personnel-model:personnel-model-property-element;
+  # From 03_personnel_information
+  entity personnel-class, plays resource-specification-mapping:specified-resource;
+  entity person,          plays resource-specification-mapping:specified-resource;
 
-# Extend personnel-class and person (file 03) to be specified by segment specs.
-  entity personnel-class,
-    plays specifies-personnel-class:personnel-class-instance;
+  # From 04_role_based_equipment
+  entity equipment-class, plays resource-specification-mapping:specified-resource;
+  entity equipment,       plays resource-specification-mapping:specified-resource;
 
-  entity person,
-    plays specifies-person:person-instance;
+  # From 05_physical_asset_information
+  entity physical-asset-class, plays resource-specification-mapping:specified-resource;
+  entity physical-asset,       plays resource-specification-mapping:specified-resource;
 
-# Extend equipment-class-property and equipment-property (file 04).
-  entity equipment-class-property,
-    plays specifies-element-of-equipment-model:equipment-model-property-element;
+  # From 06_material_information
+  entity material-class,      plays resource-specification-mapping:specified-resource;
+  entity material-definition, plays resource-specification-mapping:specified-resource;
+  entity material-lot,        plays resource-specification-mapping:specified-resource;
+  entity material-sublot,     plays resource-specification-mapping:specified-resource;
 
-  entity equipment-property,
-    plays specifies-element-of-equipment-model:equipment-model-property-element;
+# =========================================================================================
+# PART 1: NEW GLOBAL META-ONTOLOGY (To be moved to 00_global_vocabulary.tql later)
+# =========================================================================================
 
-# Extend equipment-class and equipment (file 04).
-  entity equipment-class,
-    plays specifies-equipment-class:equipment-class-instance;
+  attribute scope-level, value string;             # Replaces hierarchical-scope-level
+  attribute operations-type, value string;         # e.g., "Production", "Maintenance"
+  attribute duration, value double;
+  attribute duration-unit-of-measure, sub unit-of-measure;
+  
+  # The Abstract Root for Resource Use (Enforces Domain of Values rule)
+  attribute resource-use @abstract, value string;  
+  
+  # Dependency attributes for our Rich Relation
+  attribute dependency-type, value string;         # e.g., "finish-to-start"
+  attribute dependency-factor, value double;       # Up-typed to double for numerical utility
+  attribute dependency-factor-unit-of-measure, sub unit-of-measure;
 
-  entity equipment,
-    plays specifies-equipment:equipment-instance;
+# =========================================================================================
+# PART 2: DOMAIN SPECIFIC IDENTIFIERS & ATTRIBUTES
+# =========================================================================================
 
-# Extend physical-asset-class-property and physical-asset-property (file 05).
-  entity physical-asset-class-property,
-    plays specifies-element-of-physical-asset-model:physical-asset-model-property-element;
+  attribute process-segment-id, sub identifier;
+  attribute segment-spec-id, sub identifier;       # Unified ID for all 4 Spec Anchors
 
-  entity physical-asset-property,
-    plays specifies-element-of-physical-asset-model:physical-asset-model-property-element;
+  # Domain of Values Implementation: Sub-typing the abstract `resource-use`
+  attribute personnel-use, sub resource-use;
+  attribute equipment-use, sub resource-use;
+  attribute material-use, sub resource-use;
+  attribute physical-asset-use, sub resource-use;
 
-# Extend physical-asset-class and physical-asset (file 05).
-  entity physical-asset-class,
-    plays specifies-physical-asset-class:physical-asset-class-instance;
-
-  entity physical-asset,
-    plays specifies-physical-asset:physical-asset-instance;
-
-# Extend material-class-property, material-definition-property, and
-# material-lot-property (file 06).
-  entity material-class-property,
-    plays specifies-element-of-material-model:material-model-property-element;
-
-  entity material-definition-property,
-    plays specifies-element-of-material-model:material-model-property-element;
-
-  entity material-lot-property,
-    plays specifies-element-of-material-model:material-model-property-element;
-
-# Extend material-class and material-definition (file 06).
-  entity material-class,
-    plays specifies-material-class:material-class-instance;
-
-  entity material-definition,
-    plays specifies-material-definition:material-definition-instance;
-
-# -----------------------------------------------------------------------------
-# Main entities
-# -----------------------------------------------------------------------------
-# Process Segment (Table 33)
-# A process segment is the smallest element of manufacturing activities visible
-# to business processes. It is a logical grouping of personnel, equipment,
-# physical asset, and material resources required to perform a manufacturing
-# operations step.
-
-  attribute process-segment-id, value string;
-  attribute process-segment-description, value string;
-  attribute process-segment-operations-type, value string;
-  attribute process-segment-duration, value string;
-  attribute process-segment-duration-unit-of-measure, value string;
+# =========================================================================================
+# PART 3: THE PROCESS SEGMENT (The Operational Brain)
+# =========================================================================================
 
   entity process-segment,
     owns process-segment-id @key,
-    owns process-segment-description,
-    owns process-segment-operations-type,
-    owns process-segment-duration,
-    owns process-segment-duration-unit-of-measure,
-    owns hierarchical-scope-level,
-    plays made-up-of-process-segment:process-segment-parent,
-    plays made-up-of-process-segment:process-segment-child,
-    # plays has-hierarchy-scope:scoped-object,
-    plays has-process-segment-dependency-source:process-segment-dependency-source,
-    plays has-process-segment-dependency-target:process-segment-dependency-target,
-    plays has-process-segment-personnel-segment-specification:process-segment-personnel-segment-spec-owner,
-    plays has-process-segment-equipment-segment-specification:process-segment-equipment-segment-spec-owner,
-    plays has-process-segment-material-segment-specification:process-segment-material-segment-spec-owner,
-    plays has-process-segment-physical-asset-segment-specification:process-segment-physical-asset-segment-spec-owner,
-    plays has-process-segment-parameter:process-segment-parameter-owner;
+    owns description,
+    owns operations-type,
+    owns duration,
+    owns duration-unit-of-measure,
+    owns scope-level,            
+    plays segment-specification-composition:segment-owner,
+    plays segment-parameter-composition:segment-owner,
+    plays segment-assembly:assembly-parent,
+    plays segment-assembly:assembly-child,
+    plays segment-dependency:depender,   
+    plays segment-dependency:dependee;   
 
-# Personnel Segment Specification (Table 34)
-# Personnel resources required for a process segment.
-  attribute personnel-segment-specification-id, value string;
-  attribute personnel-segment-specification-description, value string;
-  attribute personnel-segment-specification-personnel-use, value string;
-  attribute personnel-segment-specification-quantity, value string;
-  attribute personnel-segment-specification-quantity-unit-of-measure, value string;
+# =========================================================================================
+# PART 4: SPECIFICATION ENTITIES (The Anchors)
+# =========================================================================================
 
   entity personnel-segment-specification,
-    owns personnel-segment-specification-id @key,
-    owns personnel-segment-specification-description,
-    owns personnel-segment-specification-personnel-use,
-    owns personnel-segment-specification-quantity,
-    owns personnel-segment-specification-quantity-unit-of-measure,
-    plays has-process-segment-personnel-segment-specification:process-segment-personnel-segment-spec-owned,
-    plays has-personnel-segment-specification-property:personnel-segment-specification-owner,
-    plays specifies-personnel-class:personnel-class-owner,
-    plays specifies-person:person-owner;
-
-# Personnel Segment Specification Property (Table 35)
-# Specific properties required for a personnel segment specification.
-# May contain nested personnel segment specification properties.
-  attribute personnel-segment-specification-property-id, value string;
-  attribute personnel-segment-specification-property-description, value string;
-  attribute personnel-segment-specification-property-value, value string;
-  attribute personnel-segment-specification-property-value-unit-of-measure, value string;
-
-  entity personnel-segment-specification-property,
-    owns personnel-segment-specification-property-id @key,
-    owns personnel-segment-specification-property-description,
-    owns personnel-segment-specification-property-value,
-    owns personnel-segment-specification-property-value-unit-of-measure,
-    plays has-personnel-segment-specification-property:personnel-segment-specification-property-owned,
-    plays has-personnel-segment-specification-sub-property:personnel-segment-specification-property-parent,
-    plays has-personnel-segment-specification-sub-property:personnel-segment-specification-property-child,
-    plays specifies-element-of-personnel-model:personnel-segment-specification-property-element;
-
-# Equipment Segment Specification (Table 36)
-  attribute equipment-segment-specification-id, value string;
-  attribute equipment-segment-specification-description, value string;
-  attribute equipment-segment-specification-equipment-use, value string;
-  attribute equipment-segment-specification-quantity, value string;
-  attribute equipment-segment-specification-quantity-unit-of-measure, value string;
+    owns segment-spec-id @key,
+    owns description,
+    owns personnel-use,           # Strictly enforces personnel-specific vocabulary
+    owns quantity,
+    owns quantity-unit-of-measure,
+    plays segment-specification-composition:owned-specification,
+    plays specification-property-composition:owner-spec,
+    plays resource-specification-mapping:specifying-anchor;
 
   entity equipment-segment-specification,
-    owns equipment-segment-specification-id @key,
-    owns equipment-segment-specification-description,
-    owns equipment-segment-specification-equipment-use,
-    owns equipment-segment-specification-quantity,
-    owns equipment-segment-specification-quantity-unit-of-measure,
-    plays has-process-segment-equipment-segment-specification:process-segment-equipment-segment-spec-owned,
-    plays has-equipment-segment-specification-property:equipment-segment-specification-owner,
-    plays specifies-equipment-class:equipment-class-owner,
-    plays specifies-equipment:equipment-owner;
-
-# Equipment Segment Specification Property (Table 37)
-  attribute equipment-segment-specification-property-id, value string;
-  attribute equipment-segment-specification-property-description, value string;
-  attribute equipment-segment-specification-property-value, value string;
-  attribute equipment-segment-specification-property-value-unit-of-measure, value string;
-
-  entity equipment-segment-specification-property,
-    owns equipment-segment-specification-property-id @key,
-    owns equipment-segment-specification-property-description,
-    owns equipment-segment-specification-property-value,
-    owns equipment-segment-specification-property-value-unit-of-measure,
-    plays has-equipment-segment-specification-property:equipment-segment-specification-property-owned,
-    plays has-equipment-segment-specification-sub-property:equipment-segment-specification-property-parent,
-    plays has-equipment-segment-specification-sub-property:equipment-segment-specification-property-child,
-    plays specifies-element-of-equipment-model:equipment-segment-specification-property-element;
-
-# Material Segment Specification (Table 38)
-# Special: includes Assembly Type and Assembly Relationship attributes (NOT
-# on the relation), and supports self-referential 'is-assembled-from' for
-# material segment specification assemblies.
-  attribute material-segment-specification-id, value string;
-  attribute material-segment-specification-description, value string;
-  attribute material-segment-specification-assembly-type, value string;
-  attribute material-segment-specification-assembly-relationship, value string;
-  attribute material-segment-specification-material-use, value string;
-  attribute material-segment-specification-quantity, value string;
-  attribute material-segment-specification-quantity-unit-of-measure, value string;
+    owns segment-spec-id @key,
+    owns description,
+    owns equipment-use,           # Strictly enforces equipment-specific vocabulary
+    owns quantity,
+    owns quantity-unit-of-measure,
+    plays segment-specification-composition:owned-specification,
+    plays specification-property-composition:owner-spec,
+    plays resource-specification-mapping:specifying-anchor;
 
   entity material-segment-specification,
-    owns material-segment-specification-id @key,
-    owns material-segment-specification-description,
-    owns material-segment-specification-assembly-type,
-    owns material-segment-specification-assembly-relationship,
-    owns material-segment-specification-material-use,
-    owns material-segment-specification-quantity,
-    owns material-segment-specification-quantity-unit-of-measure,
-    plays has-process-segment-material-segment-specification:process-segment-material-segment-spec-owned,
-    plays has-material-segment-specification-property:material-segment-specification-owner,
-    plays specifies-material-class:material-class-owner,
-    plays specifies-material-definition:material-definition-owner,
-    plays material-segment-spec-is-assembled-from:material-segment-spec-parent,
-    plays material-segment-spec-is-assembled-from:material-segment-spec-child;
-
-# Material Segment Specification Property (Table 39)
-  attribute material-segment-specification-property-id, value string;
-  attribute material-segment-specification-property-description, value string;
-  attribute material-segment-specification-property-value, value string;
-  attribute material-segment-specification-property-value-unit-of-measure, value string;
-
-  entity material-segment-specification-property,
-    owns material-segment-specification-property-id @key,
-    owns material-segment-specification-property-description,
-    owns material-segment-specification-property-value,
-    owns material-segment-specification-property-value-unit-of-measure,
-    plays has-material-segment-specification-property:material-segment-specification-property-owned,
-    plays has-material-segment-specification-sub-property:material-segment-specification-property-parent,
-    plays has-material-segment-specification-sub-property:material-segment-specification-property-child,
-    plays specifies-element-of-material-model:material-segment-specification-property-element;
-
-# Physical Asset Segment Specification (Table 40)
-  attribute physical-asset-segment-specification-id, value string;
-  attribute physical-asset-segment-specification-description, value string;
-  attribute physical-asset-segment-specification-physical-asset-use, value string;
-  attribute physical-asset-segment-specification-quantity, value string;
-  attribute physical-asset-segment-specification-quantity-unit-of-measure, value string;
+    owns segment-spec-id @key,
+    owns description,
+    owns material-use,            # Strictly enforces material-specific vocabulary
+    owns quantity,
+    owns quantity-unit-of-measure,
+    owns assembly-type,            
+    owns assembly-relationship,    
+    plays segment-specification-composition:owned-specification,
+    plays specification-property-composition:owner-spec,
+    plays resource-specification-mapping:specifying-anchor,
+    plays specification-assembly:assembly-parent,    
+    plays specification-assembly:assembly-child;    
 
   entity physical-asset-segment-specification,
-    owns physical-asset-segment-specification-id @key,
-    owns physical-asset-segment-specification-description,
-    owns physical-asset-segment-specification-physical-asset-use,
-    owns physical-asset-segment-specification-quantity,
-    owns physical-asset-segment-specification-quantity-unit-of-measure,
-    plays has-process-segment-physical-asset-segment-specification:process-segment-physical-asset-segment-spec-owned,
-    plays has-physical-asset-segment-specification-property:physical-asset-segment-specification-owner,
-    plays specifies-physical-asset-class:physical-asset-class-owner,
-    plays specifies-physical-asset:physical-asset-owner;
-
-# Physical Asset Segment Specification Property (Table 41)
-  attribute physical-asset-segment-specification-property-id, value string;
-  attribute physical-asset-segment-specification-property-description, value string;
-  attribute physical-asset-segment-specification-property-value, value string;
-  attribute physical-asset-segment-specification-property-value-unit-of-measure, value string;
-
-  entity physical-asset-segment-specification-property,
-    owns physical-asset-segment-specification-property-id @key,
-    owns physical-asset-segment-specification-property-description,
-    owns physical-asset-segment-specification-property-value,
-    owns physical-asset-segment-specification-property-value-unit-of-measure,
-    plays has-physical-asset-segment-specification-property:physical-asset-segment-specification-property-owned,
-    plays has-physical-asset-segment-specification-sub-property:physical-asset-segment-specification-property-parent,
-    plays has-physical-asset-segment-specification-sub-property:physical-asset-segment-specification-property-child,
-    plays specifies-element-of-physical-asset-model:physical-asset-segment-specification-property-element;
-
-# Process Segment Parameter (Table 42)
-# Specific parameters required for a process segment.
-# May contain nested process segment parameters.
-  attribute process-segment-parameter-id, value string;
-  attribute process-segment-parameter-description, value string;
-  attribute process-segment-parameter-value, value string;
-  attribute process-segment-parameter-unit-of-measure, value string;
-
-  entity process-segment-parameter,
-    owns process-segment-parameter-id @key,
-    owns process-segment-parameter-description,
-    owns process-segment-parameter-value,
-    owns process-segment-parameter-unit-of-measure,
-    plays has-process-segment-parameter:process-segment-parameter-owned,
-    plays has-process-segment-parameter-sub-parameter:process-segment-parameter-parent,
-    plays has-process-segment-parameter-sub-parameter:process-segment-parameter-child;
-
-# Process Segment Dependency (Table 43)
-# Process dependencies that are independent of any particular product or
-# operations task. Modeled as a reified relation (entity + two relations) to
-# carry its own ID, description, type, and parameter attributes.
-#
-# 'source' = the segment with the requirement (the depender)
-# 'target' = the segment being depended upon (the dependee / prerequisite)
-  attribute process-segment-dependency-id, value string;
-  attribute process-segment-dependency-description, value string;
-  attribute process-segment-dependency-type, value string;
-  attribute process-segment-dependency-parameter, value string;
-
-  entity process-segment-dependency,
-    owns process-segment-dependency-id @key,
-    owns process-segment-dependency-description,
-    owns process-segment-dependency-type,
-    owns process-segment-dependency-parameter,
-    plays has-process-segment-dependency-source:process-segment-dependency-source-link,
-    plays has-process-segment-dependency-target:process-segment-dependency-target-link;
-
-# =============================================================================
-# RELATIONS
-# =============================================================================
-
-# -----------------------------------------------------------------------------
-# Composition Relations (cascade-delete from owner to owned)
-# -----------------------------------------------------------------------------
-
-# Composition: process-segment has personnel segment specifications
-  attribute has-process-segment-personnel-segment-specification-id, value string;
-
-  relation has-process-segment-personnel-segment-specification,
-    relates process-segment-personnel-segment-spec-owner,
-    relates process-segment-personnel-segment-spec-owned,
-    owns has-process-segment-personnel-segment-specification-id @key;
-
-# Composition: process-segment has equipment segment specifications
-  attribute has-process-segment-equipment-segment-specification-id, value string;
-
-  relation has-process-segment-equipment-segment-specification,
-    relates process-segment-equipment-segment-spec-owner,
-    relates process-segment-equipment-segment-spec-owned,
-    owns has-process-segment-equipment-segment-specification-id @key;
-
-# Composition: process-segment has material segment specifications
-  attribute has-process-segment-material-segment-specification-id, value string;
-
-  relation has-process-segment-material-segment-specification,
-    relates process-segment-material-segment-spec-owner,
-    relates process-segment-material-segment-spec-owned,
-    owns has-process-segment-material-segment-specification-id @key;
-
-# Composition: process-segment has physical asset segment specifications
-  attribute has-process-segment-physical-asset-segment-specification-id, value string;
-
-  relation has-process-segment-physical-asset-segment-specification,
-    relates process-segment-physical-asset-segment-spec-owner,
-    relates process-segment-physical-asset-segment-spec-owned,
-    owns has-process-segment-physical-asset-segment-specification-id @key;
-
-# Composition: personnel segment specification has properties
-  attribute has-personnel-segment-specification-property-id, value string;
-
-  relation has-personnel-segment-specification-property,
-    relates personnel-segment-specification-owner,
-    relates personnel-segment-specification-property-owned,
-    owns has-personnel-segment-specification-property-id @key;
-
-# Composition: equipment segment specification has properties
-  attribute has-equipment-segment-specification-property-id, value string;
-
-  relation has-equipment-segment-specification-property,
-    relates equipment-segment-specification-owner,
-    relates equipment-segment-specification-property-owned,
-    owns has-equipment-segment-specification-property-id @key;
-
-# Composition: material segment specification has properties
-  attribute has-material-segment-specification-property-id, value string;
-
-  relation has-material-segment-specification-property,
-    relates material-segment-specification-owner,
-    relates material-segment-specification-property-owned,
-    owns has-material-segment-specification-property-id @key;
-
-# Composition: physical asset segment specification has properties
-  attribute has-physical-asset-segment-specification-property-id, value string;
-
-  relation has-physical-asset-segment-specification-property,
-    relates physical-asset-segment-specification-owner,
-    relates physical-asset-segment-specification-property-owned,
-    owns has-physical-asset-segment-specification-property-id @key;
-
-# Composition: process-segment has parameters
-  attribute has-process-segment-parameter-id, value string;
-
-  relation has-process-segment-parameter,
-    relates process-segment-parameter-owner,
-    relates process-segment-parameter-owned,
-    owns has-process-segment-parameter-id @key;
-
-# -----------------------------------------------------------------------------
-# Nesting Relations (recursive, self-referential)
-# -----------------------------------------------------------------------------
-
-# Nesting: personnel segment specification property may contain nested properties
-  attribute has-personnel-segment-specification-sub-property-id, value string;
-
-  relation has-personnel-segment-specification-sub-property,
-    relates personnel-segment-specification-property-parent,
-    relates personnel-segment-specification-property-child,
-    owns has-personnel-segment-specification-sub-property-id @key;
-
-# Nesting: equipment segment specification property may contain nested properties
-  attribute has-equipment-segment-specification-sub-property-id, value string;
-
-  relation has-equipment-segment-specification-sub-property,
-    relates equipment-segment-specification-property-parent,
-    relates equipment-segment-specification-property-child,
-    owns has-equipment-segment-specification-sub-property-id @key;
-
-# Nesting: material segment specification property may contain nested properties
-  attribute has-material-segment-specification-sub-property-id, value string;
-
-  relation has-material-segment-specification-sub-property,
-    relates material-segment-specification-property-parent,
-    relates material-segment-specification-property-child,
-    owns has-material-segment-specification-sub-property-id @key;
-
-# Nesting: physical asset segment specification property may contain nested properties
-  attribute has-physical-asset-segment-specification-sub-property-id, value string;
-
-  relation has-physical-asset-segment-specification-sub-property,
-    relates physical-asset-segment-specification-property-parent,
-    relates physical-asset-segment-specification-property-child,
-    owns has-physical-asset-segment-specification-sub-property-id @key;
-
-# Nesting: process segment parameter may contain nested parameters
-  attribute has-process-segment-parameter-sub-parameter-id, value string;
-
-  relation has-process-segment-parameter-sub-parameter,
-    relates process-segment-parameter-parent,
-    relates process-segment-parameter-child,
-    owns has-process-segment-parameter-sub-parameter-id @key;
-
-# -----------------------------------------------------------------------------
-# Hierarchy / Assembly Relations
-# -----------------------------------------------------------------------------
-
-# Hierarchy: process segment may be made up of other process segments
-# NO cascade-delete to children (children are independently meaningful)
-  attribute made-up-of-process-segment-id, value string;
-
-  relation made-up-of-process-segment,
-    relates process-segment-parent,
-    relates process-segment-child,
-    owns made-up-of-process-segment-id @key;
-
-# Assembly: material segment specification may be assembled from other specs
-# (Note: Assembly Type and Assembly Relationship are on the spec entity,
-# not on this relation.)
-  attribute material-segment-spec-is-assembled-from-id, value string;
-
-  relation material-segment-spec-is-assembled-from,
-    relates material-segment-spec-parent,
-    relates material-segment-spec-child,
-    owns material-segment-spec-is-assembled-from-id @key;
-
-# -----------------------------------------------------------------------------
-# Process Segment Dependency Relations (reified)
-# -----------------------------------------------------------------------------
-
-# Source: process-segment (depender) -> process-segment-dependency
-  attribute has-process-segment-dependency-source-id, value string;
-
-  relation has-process-segment-dependency-source,
-    relates process-segment-dependency-source,
-    relates process-segment-dependency-source-link,
-    owns has-process-segment-dependency-source-id @key;
-
-# Target: process-segment-dependency -> process-segment (dependee)
-  attribute has-process-segment-dependency-target-id, value string;
-
-  relation has-process-segment-dependency-target,
-    relates process-segment-dependency-target,
-    relates process-segment-dependency-target-link,
-    owns has-process-segment-dependency-target-id @key;
-
-# -----------------------------------------------------------------------------
-# Cross-Model Property Correspondence Relations (spec property -> resource
-# model property). The "1..1 corresponds to" relationship from Figure 11.
-# -----------------------------------------------------------------------------
-
-# Personnel model: links personnel-segment-specification-property to either
-# personnel-class-property or person-property (both extended above).
-  attribute specifies-element-of-personnel-model-id, value string;
-
-  relation specifies-element-of-personnel-model,
-    relates personnel-segment-specification-property-element,
-    relates personnel-model-property-element,
-    owns specifies-element-of-personnel-model-id @key;
-
-# Equipment model: links to equipment-class-property or equipment-property
-  attribute specifies-element-of-equipment-model-id, value string;
-
-  relation specifies-element-of-equipment-model,
-    relates equipment-segment-specification-property-element,
-    relates equipment-model-property-element,
-    owns specifies-element-of-equipment-model-id @key;
-
-# Material model: links to material-class-property, material-definition-property,
-# or material-lot-property
-  attribute specifies-element-of-material-model-id, value string;
-
-  relation specifies-element-of-material-model,
-    relates material-segment-specification-property-element,
-    relates material-model-property-element,
-    owns specifies-element-of-material-model-id @key;
-
-# Physical asset model: links to physical-asset-class-property or physical-asset-property
-  attribute specifies-element-of-physical-asset-model-id, value string;
-
-  relation specifies-element-of-physical-asset-model,
-    relates physical-asset-segment-specification-property-element,
-    relates physical-asset-model-property-element,
-    owns specifies-element-of-physical-asset-model-id @key;
-
-# -----------------------------------------------------------------------------
-# Cross-Entity Specification Relations (segment spec -> resource entity)
-# -----------------------------------------------------------------------------
-
-# Personnel class: personnel-segment-specification identifies a personnel class
-  attribute specifies-personnel-class-id, value string;
-
-  relation specifies-personnel-class,
-    relates personnel-class-owner,
-    relates personnel-class-instance,
-    owns specifies-personnel-class-id @key;
-
-# Person: personnel-segment-specification identifies a person
-  attribute specifies-person-id, value string;
-
-  relation specifies-person,
-    relates person-owner,
-    relates person-instance,
-    owns specifies-person-id @key;
-
-# Equipment class: equipment-segment-specification identifies an equipment class
-  attribute specifies-equipment-class-id, value string;
-
-  relation specifies-equipment-class,
-    relates equipment-class-owner,
-    relates equipment-class-instance,
-    owns specifies-equipment-class-id @key;
-
-# Equipment: equipment-segment-specification identifies equipment
-  attribute specifies-equipment-id, value string;
-
-  relation specifies-equipment,
-    relates equipment-owner,
-    relates equipment-instance,
-    owns specifies-equipment-id @key;
-
-# Material class: material-segment-specification identifies a material class
-  attribute specifies-material-class-id, value string;
-
-  relation specifies-material-class,
-    relates material-class-owner,
-    relates material-class-instance,
-    owns specifies-material-class-id @key;
-
-# Material definition: material-segment-specification identifies a material definition
-  attribute specifies-material-definition-id, value string;
-
-  relation specifies-material-definition,
-    relates material-definition-owner,
-    relates material-definition-instance,
-    owns specifies-material-definition-id @key;
-
-# Physical asset class: physical-asset-segment-specification identifies a physical asset class
-  attribute specifies-physical-asset-class-id, value string;
-
-  relation specifies-physical-asset-class,
-    relates physical-asset-class-owner,
-    relates physical-asset-class-instance,
-    owns specifies-physical-asset-class-id @key;
-
-# Physical asset: physical-asset-segment-specification identifies a physical asset
-  attribute specifies-physical-asset-id, value string;
-
-  relation specifies-physical-asset,
-    relates physical-asset-owner,
-    relates physical-asset-instance,
-    owns specifies-physical-asset-id @key;
+    owns segment-spec-id @key,
+    owns description,
+    owns physical-asset-use,      # Strictly enforces asset-specific vocabulary
+    owns quantity,
+    owns quantity-unit-of-measure,
+    plays segment-specification-composition:owned-specification,
+    plays specification-property-composition:owner-spec,
+    plays resource-specification-mapping:specifying-anchor;
+
+# =========================================================================================
+# PART 5: SPECIFICATION PROPERTIES & PARAMETERS (Inherited Detail Buckets)
+# =========================================================================================
+
+  entity personnel-segment-specification-property, sub isa95-property,
+    owns property-id @key,
+    plays specification-property-composition:owned-property;
+
+  entity equipment-segment-specification-property, sub isa95-property,
+    owns property-id @key,
+    plays specification-property-composition:owned-property;
+
+  entity material-segment-specification-property, sub isa95-property,
+    owns property-id @key,
+    plays specification-property-composition:owned-property;
+
+  entity physical-asset-segment-specification-property, sub isa95-property,
+    owns property-id @key,
+    plays specification-property-composition:owned-property;
+
+  # Parameter inherits property logic (Resolves the sub-parameter recursion loop)
+  entity process-segment-parameter, sub isa95-property,
+    owns property-id @key,
+    plays segment-parameter-composition:owned-parameter;
+
+# =========================================================================================
+# PART 6: DOMAIN RELATIONS (Strict Lifecycle & Loops)
+# =========================================================================================
+
+  # [COMPOSITION] - Connects a Segment to ALL 4 of its Spec Anchors
+  relation segment-specification-composition,
+    owns relation-id @key,
+    relates segment-owner,
+    relates owned-specification;
+
+  # [COMPOSITION] - Connects ALL 4 Spec Anchors to their respective Properties
+  relation specification-property-composition,
+    owns relation-id @key,
+    relates owner-spec,
+    relates owned-property;
+
+  # [COMPOSITION] - Connects a Segment directly to its Parameters
+  relation segment-parameter-composition,
+    owns relation-id @key,
+    relates segment-owner,
+    relates owned-parameter;
+
+  # [ASSOCIATION] - The Process Segment Hierarchy Loop (Segment -> Segment)
+  relation segment-assembly,
+    owns relation-id @key,
+    relates assembly-parent,
+    relates assembly-child;
+
+  # [ASSOCIATION] - The Spec Assembly Loop (Spec -> Spec, primarily for Material BOMs)
+  relation specification-assembly,
+    owns relation-id @key,
+    relates assembly-parent,
+    relates assembly-child;
+
+  # [ASSOCIATION] - The Execution Dependency Loop (Rich Relation)
+  # FIXED: Cleaned syntax break and correctly associated dependency-factor-unit-of-measure
+  relation segment-dependency,
+    owns relation-id @key,
+    owns description,
+    owns dependency-type,          
+    owns dependency-factor,
+    owns dependency-factor-unit-of-measure,     
+    relates depender,
+    relates dependee;
+
+  # [ASSOCIATION] - The Master Data Anchor Link
+  relation resource-specification-mapping,
+    owns relation-id @key,
+    relates specifying-anchor,
+    relates specified-resource;

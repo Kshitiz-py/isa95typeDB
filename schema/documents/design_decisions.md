@@ -1,82 +1,316 @@
 # TypeDB Implementation Design Decisions & Findings
+## IEC 62264 / ISA-95 Ontology Architecture
 
-This document captures key design decisions, implementation details, and architectural findings for the IEC 62264 TypeDB ontology. It serves as a reference for application developers and a basis for the final report.
+This document captures key design decisions, implementation details, and architectural findings for the IEC 62264 (ISA-95) TypeDB ontology.
 
-## 1. Property Modeling (Entities vs. Attributes)
+It serves as the definitive reference for application developers, API architects, and data engineers building upon the factory graph, and forms the basis for the final architectural report.
 
-In this implementation, properties (e.g., `person-property`, `personnel-class-property`) are modeled as distinct **entities** rather than simple string or value attributes directly attached to a parent.
+---
 
-**Finding & Benefit:**
-This enables highly granular, independent property mapping. 
-* A `personnel-class` might define expected properties like "name" and "engineering class".
-* A `person` might possess those same properties, plus additional, independent ones like "working experience".
-* By modeling properties as entities, we can explicitly map the "name" and "engineering class" person properties to their corresponding personnel class properties using the `corresponds-to-personnel-class-property` relation.
-* The "working experience" `person-property` entity remains unmapped, living independently under the `person` entity without being forced into the class definition.
+# 1. Property Modeling: Granularity and Abstraction
 
-## 2. Composition and Cascading Deletes
+In this implementation, properties (e.g., `person-property`, `personnel-class-property`) are modeled as distinct entities rather than simple string or value attributes directly attached to a parent entity.
 
-The IEC 62264 standard defines strict composition relationships (e.g., a Person *owns* Person Properties; a Personnel Class *owns* Personnel Class Properties). 
+## Findings & Benefits
 
-**Implementation Challenge:**
-TypeDB does not natively support cascading deletes at the database level.
+### Granular, Independent Mapping
 
-**Design Decision:**
-* Cascading deletes **must be enforced at the application or API layer**.
-* When a parent entity (such as a `person` or `personnel-class`) is deleted, the application logic must query for and explicitly delete all owned sub-entities (e.g., `person-property`, `personnel-class-property`) and their corresponding relations.
-* This prevents owned properties and associations from becoming "orphaned" or left hanging in the graph without an owner.
+A Personnel Class may define expected properties such as:
 
-## 3. Role-Based Resource Cardinality and Mixed Levels
+- Name
+- Engineering Class
 
-The IEC 62264 standard establishes Role Based Models for various manufacturing resources (Personnel, Equipment, Physical Assets, Material). A core concept of these models is that they emphasize functional roles rather than strict physical constraints.
+A physical Person may possess those same properties, plus additional independent properties such as:
 
-**Implementation Details:**
-* The relations connecting specific resource instances to their classes (e.g., `belongs-to-equipment-class`, `belongs-to-personnel-class`) are implemented to enable a many-to-many cardinality.
-* This explicitly aligns with IEC 62264-2 principles (e.g., Section 5.2.2 for Equipment dictates: *"Any piece of equipment may be a member of zero or more equipment classes"*; the same logic implicitly or explicitly applies across other resource types like Personnel, where a person can belong to multiple personnel classes).
+- Working Experience
+- Certifications
+- Department Assignment
 
-**Design Implication (Multi-Level Functional Roles):**
-For resource types that possess hierarchical "levels" (like `equipment-level` for `equipment` and `equipment-class`), mapping a single instance to multiple classes with **different** levels signifies **Multi-Level Functional Roles**.
+By modeling properties as standalone entities, we can explicitly map a specific Person Property back to its corresponding Personnel Class Property through the `property-mapping` relation.
 
-Because IEC 62264 defines levels hierarchically based on *logical roles* in manufacturing models, a resource's level can shift depending on the operational context. For example:
-* A mobile test system or packaged skid might logically function as an entire independent "Unit" (a higher equipment level) in one process flow.
-* That exact same physical equipment might act as a lower-level "Work Cell" when integrated as a sub-component within a larger manufacturing system for a different process.
+### DRY Principle Through TypeQL 3.0 Abstraction
 
-Associating a resource instance with multiple classes—potentially of varying operational levels—accurately captures this context-dependent, multi-scalar behavior in the TypeDB graph across the entire IEC 62264 standard framework.
+Property structures repeat throughout the ISA-95 resource models:
 
-## 4. Physical Asset Constraints and Mapping
+- Personnel
+- Equipment
+- Material
+- Physical Assets
 
-While the *Role-Based Equipment Model* supports many-to-many relationships (as an equipment role can logically belong to multiple classes), the **Physical Asset Model** represents actual, tangible items (often tracked by serial numbers or tags). 
+To eliminate redundancy, the ontology introduces an abstract supertype:
 
-**Design Implication (Physical Asset Class Cardinality):**
-* According to IEC 62264-2 Section 5.3.4: *"Any physical asset shall be a member of one physical asset class."*
-* Therefore, the relationship `belongs-to-physical-asset-class` has a stricter **0..1 (or exactly 1) cardinality constraint** from the perspective of the Physical Asset. 
-* This constraint is documented in the ontology and visualization, but like cascading deletes, must be enforced at the application or API layer since TypeDB's open-world relational model does not natively enforce upper-bound cardinality limits out-of-the-box.
+```typeql
+entity isa95-property @abstract;
+```
 
-**Equipment Asset Mapping:**
-* To bridge the gap between logical roles (Equipment) and tangible items (Physical Assets), the standard defines the **Equipment Asset Mapping** (Section 5.3.8).
-* In our TypeDB implementation, this is modeled as the `equipment-asset-mapping` relation. It connects `mapped-equipment` (played by `equipment`) and `mapped-physical-asset` (played by `physical-asset`), while owning `equipment-asset-mapping-start-time` and `equipment-asset-mapping-end-time` attributes to preserve the temporal history of asset utilization within logical roles.
+Concrete property types inherit from this blueprint.
 
-## 5. Modular Ontologies and Schema Extension
+---
 
-To keep the TypeDB codebase manageable and aligned with the sections of IEC 62264-2, the ontology is split into multiple `.tql` files (e.g., `03_personnel_information.tql`, `04_role_based_equipment.tql`, `05_physical_asset_information.tql`).
+# 2. Composition and Cascading Deletes
 
-**Design Implication (Cross-File Relations & Schema Extension):**
-Because models frequently interact (e.g., the Physical Asset model maps to the Role-Based Equipment model), we utilize TypeDB's **Schema Extension** capabilities. 
-* An entity is defined as a `sub entity` in its primary file (e.g., `equipment` is defined in file `04`).
-* In subsequent files, that entity can be extended simply by referencing it. For example, in file `05`, we use `equipment plays mapped-equipment;` to give the previously defined equipment entity a new role for the `equipment-asset-mapping` relation.
+IEC 62264 defines strict composition relationships between parent entities and their owned sub-components.
 
-**TypeQL Attribute Definition Policy:**
-In the early stages of schema modeling, attributes (e.g., `person-id`, `description`) were assumed to be defined globally. However, to ensure each schema module is strictly self-contained, valid, and compileable out-of-the-box, **all attributes must be defined locally within the scope of their respective entities or relations.** 
-* When creating a new entity or relation, developers must explicitly define all attributes it `owns` using `sub attribute, value <type>;` immediately preceding the entity/relation block. 
-* This localized attribute definition pattern ensures that if a developer drops an isolated `05_...tql` file into an empty TypeDB instance, it fails only on cross-file dependencies (like `equipment`) rather than throwing hundreds of basic attribute typing errors.
+## Design Decision
 
-**Strict Load Order Requirement:**
-Because schemas are evaluated incrementally, **file load order is critical**. The numeric prefixes on the files (`02_`, `03_`, `04_`, `05_`) dictate the exact order they must be committed to the TypeDB database. If `05_physical_asset_information.tql` is loaded before `04_role_based_equipment.tql`, the compiler will fail because it attempts to extend an `equipment` entity that does not yet exist in the database graph.
+Cascading deletes are enforced at the Application/API Layer.
 
-## 6. Naming Conventions: Compositions vs. Associations
+When deleting a parent entity:
 
-To ensure querying predictability and clear architectural semantics across the IEC 62264 models, strict naming conventions are enforced for relation verbs in the ontology.
+1. Query all owned sub-entities.
+2. Query all ownership relations.
+3. Delete child entities first.
+4. Delete the parent entity.
 
-**Design Implication (The `has-` Prefix Rule):**
-* The prefix `has-` is **strictly reserved for Composition relationships**. 
-* Any relation starting with `has-` (e.g., `has-personnel-class-property`, `has-equipment-sub-property`) implies an ownership lifecycle. If the parent entity is deleted, application-layer logic **must** cascade the deletion to the child property.
-* For standard associations that do not imply strict lifecycle ownership, other descriptive verbs are used. For example, hierarchical nesting of tangible assets is defined using `made-up-of-` (e.g., `made-up-of-equipment`, `made-up-of-physical-asset`) to explicitly differentiate it from composition. Other common association verbs include `belongs-to-`, `corresponds-to-`, and `tested-by-`.
+This prevents orphaned nodes and dangling relations from remaining in the graph.
+
+---
+
+# 3. Role-Based Resource Cardinality and Mixed Levels
+
+Relations such as:
+
+- `personnel-membership`
+- `equipment-membership`
+- `material-membership`
+
+are intentionally modeled as many-to-many, aligning with IEC 62264 role-based resource principles.
+
+---
+
+# 4. Physical Asset Constraints and Mapping
+
+Physical assets represent actual tangible items and are conceptually constrained to membership in a single physical asset class.
+
+Equipment and physical assets are linked via:
+
+`equipment-asset-mapping`
+
+which owns temporal attributes such as:
+
+- `start-time`
+- `end-time`
+
+to preserve historical utilization records.
+
+---
+
+# 5. Modular Ontologies & Global Meta-Ontology
+
+The ontology is divided into multiple TypeQL schema files.
+
+Example:
+
+```text
+00_global_vocabulary.tql
+01_common_relations.tql
+02_physical_asset.tql
+03_personnel_information.tql
+04_role_based_equipment.tql
+05_material_information.tql
+```
+
+A global meta-ontology defines common attributes and abstract identifiers once and reuses them across all domains.
+
+---
+
+# 6. Naming Conventions & Polymorphic Consolidation
+
+Relations are named after ontological concepts rather than CRUD-style verbs.
+
+Examples:
+
+- `property-composition`
+- `personnel-membership`
+- `property-mapping`
+- `equipment-asset-mapping`
+
+Lifecycle semantics are documented explicitly using:
+
+- `[COMPOSITION]`
+- `[AGGREGATION]`
+- `[ASSOCIATION]`
+
+---
+## 7. Global Meta-Ontology & Polymorphic Architecture
+
+To move beyond the limitations of flat UML-to-database translations, this ontology employs a **Global Meta-Ontology** strategy using TypeDB 3.0 abstraction. This architectural shift prioritizes inference capability, schema consistency, and code reusability.
+
+### 7.1 Global Attributes vs. Localized Attributes
+* **Design Decision:** Conceptually identical metrics (e.g., `description`, `property-value`, `unit-of-measure`, `quantity`) are defined globally rather than locally within individual files.
+* **Architectural Benefit:** This prevents the creation of redundant, disconnected data nodes. By using a single global `property-value` node, TypeDB inference rules can automatically perform cross-domain logic (e.g., comparing a `material-lot` quantity against an `equipment-capability` requirement) without complex string-matching or data-casting.
+
+### 7.2 Abstract Blueprinting (ISA-95 Property Super-type)
+* **Design Decision:** Instead of defining independent property entities for every domain (Personnel, Equipment, Material, Physical Asset), we utilize an `@abstract` entity: `isa95-property`.
+* **Architectural Benefit:** All domain-specific properties (e.g., `person-property`, `material-definition-property`) now `sub` inherit from this blueprint. This ensures that any factory-wide change to property behavior—such as adding a `tolerance-limit` or a `validation-timestamp`—propagates to all models instantly.
+
+### 7.3 Polymorphic Relation Consolidation
+* **Design Decision:** We have abandoned 1:1 relation mappings in favor of **Polymorphic Relations**.
+* **Example:** Rather than having separate `material-assembly`, `equipment-assembly`, and `physical-asset-assembly` relations, we utilize consolidated concept-based relations (e.g., `material-assembly` for BOMs/Mixtures and `equipment-assembly` for physical hierarchies).
+* **Architectural Benefit:** This drastically reduces the surface area of the schema. Queries can now navigate the "part-whole" hierarchy using standardized relation types across the entire enterprise, simplifying the API layer and making the graph topology predictable for developers.
+
+### 7.4 Load Order & Dependency Governance
+* **Policy:** To maintain the integrity of the Global Meta-Ontology, files must be committed to the database in a strictly ordered sequence:
+    1. `00_global_vocabulary.tql` (Global attributes, abstract super-types)
+    2. `01_personnel_information.tql`
+    3. `02_role_based_equipment.tql`
+    4. `03_physical_asset_information.tql`
+    5. `04_material_information.tql`
+* **Reasoning:** Because TypeDB schemas are evaluated incrementally, the engine requires that all abstract super-types and global attributes be registered in the graph's memory before concrete entities (like `person` or `material-lot`) can inherit from them or own them.
+
+***
+
+
+## 8. Material Model Lifecycle & Instantiation Rules
+
+The Material model is the most complex component of IEC 62264-2 due to the tight coupling between logical master data and physical inventory states.
+
+### 8.1 The Instantiation Mandate
+* **Requirement:** Every physical `material-lot` or `material-sublot` MUST be linked to a `material-definition` via the `material-instantiation` relation. 
+* **Rationale:** This prevents "Orphaned Inventory"—physical assets that lack documented specifications. The API layer must reject any `material-lot` creation that lacks a valid parent `material-definition`.
+
+### 8.2 Mutable vs. Immutable State
+* **Policy:** `material-class` and `material-definition` entities are considered **Master Data** and should be treated as immutable in the graph. `material-lot` and `material-sublot` are **Transactional Data**.
+* **State Management:** Attributes like `status` and `storage-location` on physical lots are highly mutable. These are modeled as direct attributes to allow for real-time tracking efficiency, rather than via the complex property-entity model used for Master Data specifications.
+
+### 8.3 Shared Property Polymorphism
+* **Policy:** Sublots and Lots utilize the exact same `material-lot-property` entity type. 
+* **Semantics:** If a property entity is owned by a Lot, it represents a batch-level property (e.g., Total Batch Weight). If the same entity type is owned by a Sublot, it represents a sub-unit property (e.g., Sampled Humidity %). Use the `material-property-composition` relation to determine the ownership scope.
+---
+# 9. The 3-Rule Ontology Metamodel Protocol
+
+To ensure absolute uniformity across all modules, every architectural addition must be validated against a strict, deterministic systems-engineering protocol.
+                         [ Data Element Evaluation ]
+                                     │
+                                     ▼
+             Rule 1: Does it describe an Object or a Connection?
+                    ├── Connection ──► [ RICH RELATION EDGE ]
+                    └── Object ──────► Default to Node Layer
+                                     │
+                                     ▼
+             Rule 2: Is it Multi-Variable, Extensible, or Matched to Master Data?
+                    ├── No  ─────────► [ PRIMITIVE ATTRIBUTE ] (Directly on Node)
+                    └── Yes ─────────► Elevate to Entity Node
+                                     │
+                                     ▼
+             Rule 3: Does it fulfill a shared structural essence/vocabulary domain?
+                    └── Yes ─────────► [ SUB-TYPED ENTITY ]
+                                     (sub isa95-property / unit-of-measure)
+
+---
+
+## Rule 1: The Structural Mapping Rule (Node vs. Edge)
+
+Does this data point describe an independent physical/logical object, or does it express boundary conditions, temporal offsets, or behavioral rules between two discrete objects?
+
+- If it qualifies an object → Map to an Entity Node or Attribute on an Entity Node  
+- If it qualifies a connection/transition → Map to an Attribute on a Relation Edge (Rich Relation)
+
+---
+
+## Rule 2: The Multi-Variable Invariant Rule (Attribute vs. Entity Node)
+
+Can this data point scale to hold multiple discrete values, independent metadata, or recursive child parameters over its lifecycle?
+
+- NO → Model as Primitive Attribute on owner  
+- YES → Elevate to standalone Property Entity Node  
+
+---
+
+## Rule 3: The Taxonomy Rule (When to use `sub`)
+
+The `sub` keyword must only be used under strict inheritance conditions:
+
+- Taxonomic Essence (Is-A): Entity matches a global blueprint  
+  - e.g. `material-lot-property sub isa95-property`
+
+- Domain Value Isolation: Vocabulary must be sandboxed or extend a measurement class  
+  - e.g. `duration-unit-of-measure sub unit-of-measure`
+
+---
+
+# 10. Process Segment Information Model & Operational Constraints
+
+The Process Segment model (`07_process_segment_information.tql`) serves as the operational routing engine of the ontology, formalizing step requirements and execution workflows.
+
+---
+
+## 10.1 Polymorphic Resource Specifications (Anchor Reduction)
+
+A naive UML translation requires 4 separate composition relations for:
+
+- Personnel Specifications  
+- Equipment Specifications  
+- Material Specifications  
+- Physical Asset Specifications  
+
+This ontology collapses them into:
+segment-specification-composition
+
+### Key Design Result
+
+All specification types act as structural anchors using a single polymorphic relation.
+
+Additionally:
+resource-specification-mapping 
+connects specification anchors to master data classes or instances.
+
+### Impact
+
+- Schema reduction: ~30 relations → ~7 relations
+- Reduced cognitive load
+- Unified traversal logic
+
+---
+
+## 10.2 Process Segment Operational Loops & Rich Dependency Edges
+
+Process Segments implement two loops:
+
+### 1. Hierarchy Loop (Assembly)
+
+A Process Segment can be recursively assembled from smaller sub-segments. This is modeled using the segment-assembly relation.
+
+---
+
+### 2. Dependency Loop (Execution Constraints)
+
+Segments follow execution ordering rules (e.g., Finish-to-Start).
+
+Instead of reifying dependencies as entities, we model them as a **Rich Relation Edge**:
+
+```text
+relation segment-dependency
+  owns relation-id @key,
+  owns description,
+  owns dependency-type,                   # e.g. "finish-to-start"
+  owns dependency-factor,                 # primitive double
+  owns dependency-factor-unit-of-measure, # sub unit-of-measure
+  relates depender,
+  relates dependee;
+
+ --- 
+
+## 10.2 Parameter Sub-parameter Recursion
+
+A process-segment-parameter represents an operational instruction or setpoint. Because parameters frequently contain nested sub-parameters, process-segment-parameter is declared as a subtype of isa95-property. By doing so, it natively inherits the global property-nesting relation, resolving complex parameter recursion loops with zero redundant schema definitions.
+---
+
+
+# Summary of Key Architectural Decisions
+
+| Area | Decision |
+|--------|----------|
+| Property Modeling | Properties are modeled as entities rather than direct attributes |
+| Property Reuse | Implemented via abstract `isa95-property` |
+| Cascading Deletes | Enforced at the application/API layer |
+| Equipment Membership | Many-to-many cardinality |
+| Physical Asset Membership | Single-class membership (0..1 or 1..1) |
+| Equipment–Asset Link | Temporal `equipment-asset-mapping` relation |
+| Ontology Organization | Modular multi-file schema architecture |
+| Metadata Strategy | Global Meta-Ontology |
+| Identifier Strategy | Abstract identifier hierarchy |
+| Schema Loading | Foundation vocabulary must load first |
+| Relation Naming | Concept-based ontology naming |
+| Structural Simplification | Polymorphic relation consolidation |
+| Lifecycle Control | Explicit lifecycle annotations |
